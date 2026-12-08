@@ -24,6 +24,7 @@ import urllib.parse
 import urllib.request
 import http.server
 
+import fuads_fileshare
 import fuads_server_core as core
 from fuads_server_core import log
 
@@ -53,6 +54,7 @@ class Panel:
 
     def __init__(self, runtime, port):
         self.rt = runtime
+        self.share = fuads_fileshare.Share()
         self.port = port
         self.sessions = {}          # token -> admin username
         self.sb_unlock_until = {}   # token -> time until Supabase editing stays unlocked
@@ -118,6 +120,7 @@ class Panel:
         s["backups"] = self.backups()
         s["uptime_app"] = int(time.time() - self.started)
         s["update"] = self.updater.status()
+        s["share"] = self.share.status()
         return s
 
     # ---- actions (each returns a JSON-able dict, or raises ApiError) ----
@@ -140,6 +143,23 @@ class Panel:
             self.rt.start_temp()
         else:
             self.rt.temp.stop()
+        return {"ok": True}
+
+    # ---- file share ----
+    def share_do(self, what, body):
+        try:
+            if what == "save":
+                self.share.save(body.get("folder"), body.get("user"), body.get("password"), body.get("auto"))
+            elif what == "key":
+                self.share.save_key(body.get("key"))
+            elif what == "start":
+                self.share.start()
+            elif what == "stop":
+                self.share.stop()
+            else:
+                open_in_os(self.share.settings()["folder"])
+        except ValueError as error:
+            raise ApiError(str(error)) from error
         return {"ok": True}
 
     # ---- projects (one database each) + SQL console ----
@@ -464,6 +484,11 @@ def make_handler(panel):
                 routes = {
                     "/api/server/start": lambda: panel.server_start(b),
                     "/api/server/stop": lambda: panel.server_stop(token, b),
+                    "/api/share/save": lambda: panel.share_do("save", b),
+                    "/api/share/key": lambda: panel.share_do("key", b),
+                    "/api/share/start": lambda: panel.share_do("start", b),
+                    "/api/share/stop": lambda: panel.share_do("stop", b),
+                    "/api/share/open": lambda: panel.share_do("open", b),
                     "/api/temp/start": lambda: panel.temp(True),
                     "/api/temp/stop": lambda: panel.temp(False),
                     "/api/ngrok/save": lambda: panel.ngrok_save(b),
@@ -629,6 +654,11 @@ def main(argv=None):
         fuads_supabase.start_publisher(rt)          # keeps the website's server address current after every restart
     except Exception as err:  # noqa: BLE001
         log(f"Address sync not started: {err}")
+    if panel.share.settings()["auto"]:
+        try:
+            panel.share.start()
+        except (OSError, RuntimeError, ValueError) as err:
+            log(f"File share not started: {err}")
     httpd.RequestHandlerClass = make_handler(panel)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     log(f"Control panel on http://127.0.0.1:{port}/")
@@ -652,6 +682,7 @@ def main(argv=None):
     def quit_all():
         log("Exit requested.")
         try:
+            panel.share.stop()
             rt.shutdown()
         finally:
             try:

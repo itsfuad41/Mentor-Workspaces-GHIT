@@ -119,6 +119,7 @@ th{color:var(--mut);font-weight:700;font-size:12px;position:sticky;top:0;backgro
     <nav id="nav">
       <button data-p="overview" class="on"><span class="ic">&#9673;</span>Overview</button>
       <button data-p="connect"><span class="ic">&#128279;</span>Connections</button>
+      <button data-p="share"><span class="ic">&#128193;</span>File sharing</button>
       <button data-p="sb"><span class="ic">&#9783;</span>Supabase tables</button>
       <button data-p="ws"><span class="ic">&#128451;</span>Projects &amp; SQL</button>
       <button data-p="flow"><span class="ic">&#128760;</span>Workflows</button>
@@ -178,6 +179,37 @@ th{color:var(--mut);font-weight:700;font-size:12px;position:sticky;top:0;backgro
           <div id="tmpUrl" class="mono" style="overflow-wrap:anywhere"></div>
           <div id="tmpMsg" class="notice" hidden></div>
           <div class="row"><button id="tmpBtn" class="primary">Start temporary link</button><button class="small" id="tmpCopy" hidden>Copy link</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FILE SHARING -->
+    <section class="page" id="p-share">
+      <div class="grid">
+        <div class="card">
+          <h3>Public file link <span class="pill idle" id="shPill">off</span></h3>
+          <p class="sub">People with the link, username and password can download the files in your shared folder. They cannot upload, change or delete anything.</p>
+          <div id="shUrl" class="mono" style="overflow-wrap:anywhere"></div>
+          <div id="shLan" class="mono mut" style="overflow-wrap:anywhere"></div>
+          <div id="shMsg" class="notice" hidden></div>
+          <div class="row"><button id="shBtn" class="primary">Start sharing</button><button class="small" id="shCopy" hidden>Copy link</button><button class="small" id="shOpen">Open shared folder</button></div>
+          <p class="sub" id="shCount" style="margin-top:10px"></p>
+        </div>
+        <div class="card">
+          <h3>Fuad's Share &mdash; fixed link</h3>
+          <p class="sub">Send this one to people. It always forwards to the current link. It needs the fixed link key saved once on this PC.</p>
+          <div id="shFixed" class="mono" style="overflow-wrap:anywhere"></div>
+          <div id="shFixedMsg" class="notice" hidden></div>
+          <label for="shKey">Fixed link key</label><input id="shKey" type="password" autocomplete="off">
+          <div class="row"><button class="small" id="shKeySave">Save key</button><button class="small" id="shFixedCopy">Copy fixed link</button></div>
+        </div>
+        <div class="card">
+          <h3>Folder and login</h3>
+          <label for="shFolder">Folder to share</label><input id="shFolder">
+          <label for="shUser">Username</label><input id="shUser" autocomplete="off">
+          <label for="shPw">Password</label><input id="shPw" type="password" autocomplete="new-password">
+          <div class="switch"><label class="tgl"><input type="checkbox" id="shAuto"><i></i></label><span>Start sharing automatically when the app starts</span></div>
+          <div class="row"><button class="primary" id="shSave">Save</button></div>
         </div>
       </div>
     </section>
@@ -460,7 +492,7 @@ function signOut(silent){S.token="";S.st=null;$("app").hidden=true;$("login").hi
 $("signOut").onclick=()=>signOut();
 
 /* nav */
-const TITLES={sb:"Supabase tables",ws:"Projects & SQL",flow:"Live workflows",overview:"Overview",connect:"Connections",days:"Daily copies",backup:"Backup & replicas",activity:"Activity & log",settings:"Settings"};
+const TITLES={share:"File sharing",sb:"Supabase tables",ws:"Projects & SQL",flow:"Live workflows",overview:"Overview",connect:"Connections",days:"Daily copies",backup:"Backup & replicas",activity:"Activity & log",settings:"Settings"};
 $("nav").onclick=e=>{const b=e.target.closest("button");if(!b)return;S.page=b.dataset.p;document.querySelectorAll("#nav button").forEach(x=>x.classList.toggle("on",x===b));
   document.querySelectorAll(".page").forEach(p=>p.classList.toggle("on",p.id==="p-"+S.page));$("title").textContent=TITLES[S.page];if(S.page==="flow")loadFlow();if(S.page==="ws")wsLoad();if(S.page==="sb")sbStart();refresh();};
 window.addEventListener("message",e=>{if(e.source===$("flowFrame").contentWindow&&e.data&&e.data.flowHeight)$("flowFrame").style.height=Math.max(560,Math.ceil(e.data.flowHeight)+8)+"px";});
@@ -686,6 +718,15 @@ function paint(){
   note($("funMsg"),!f.installed?"Tailscale is not installed on this PC.":f.error,"err");$("funDl").hidden=f.installed;
   $("funBtn").textContent=f.active?"Turn off Funnel":"Turn on Funnel";$("funBtn").className=f.active?"":"primary";
   $("localLinks").innerHTML=[["This PC",s.links.local],...s.links.lan.map(u=>["Local network",u]),...(s.links.custom?[["Permanent",s.links.custom]]:[])].map(([n,u])=>`<div class="linkrow"><span class="mut" style="width:96px">${esc(n)}</span><code>${esc(u)}</code><button class="small" data-copy="${esc(u)}">Copy</button></div>`).join("");
+  // file sharing
+  const sh=s.share;
+  tunnelView(sh.link,$("shPill"),$("shUrl"),$("shMsg"),$("shBtn"),$("shCopy"),"Start sharing","Stop sharing");
+  if(sh.on){$("shBtn").textContent="Stop sharing";$("shBtn").className="danger";}
+  $("shLan").textContent=sh.lan.length?"Office network: "+sh.lan.join("  "):"";
+  $("shFixed").textContent=sh.fixed;$("shKey").placeholder=sh.key_saved?"saved":"paste the key";
+  note($("shFixedMsg"),!sh.key_saved?"Save the key first, or the fixed link cannot follow your temporary link.":sh.fixed_error?"Could not update the fixed link: "+sh.fixed_error:"",sh.fixed_error?"err":"info");
+  $("shCount").textContent=sh.on?"Downloads since the app started: "+sh.downloads:"";
+  if(!S.shFilled){S.shFilled=true;$("shFolder").value=sh.folder;$("shUser").value=sh.user;$("shAuto").checked=sh.auto;$("shPw").placeholder=sh.password_saved?"saved (leave empty to keep it)":"8 characters or more";}
   // daily copies
   $("daysBody").innerHTML=S.days.map(d=>`<tr><td><b>${esc(d.day)}</b></td><td>${d.projects}</td><td>${d.edited}</td><td>${d.parts}</td></tr>`).join("")||`<tr><td colspan="4" class="mut">No copies yet. The first one is made as soon as a project exists.</td></tr>`;
   // replicas
@@ -710,6 +751,12 @@ function paintAct(){const f=$("actFilter").value.trim().toLowerCase();
 $("actFilter").oninput=paintAct;
 
 /* actions */
+$("shBtn").onclick=e=>act(e.target,()=>api(S.st.share.on?"/api/share/stop":"/api/share/start",{}));
+$("shCopy").onclick=()=>copy(S.st.share.link.url,"Link");
+$("shFixedCopy").onclick=()=>copy(S.st.share.fixed,"Fixed link");
+$("shKeySave").onclick=e=>act(e.target,async()=>{await api("/api/share/key",{key:$("shKey").value});$("shKey").value="";},"Key saved");
+$("shOpen").onclick=()=>act(null,()=>api("/api/share/open",{}));
+$("shSave").onclick=e=>act(e.target,async()=>{await api("/api/share/save",{folder:$("shFolder").value,user:$("shUser").value,password:$("shPw").value,auto:$("shAuto").checked});$("shPw").value="";S.shFilled=false;},"Saved");
 $("serverBtn").onclick=async e=>{const run=S.st&&S.st.server.running;
   if(run){const pw=await ask("Stop the server?","Everyone using the website will stop syncing until you start it again.");if(pw===null)return;await act(e.target,()=>api("/api/server/stop",{password:pw}),"Server stopped");}
   else await act(e.target,()=>api("/api/server/start",{}),"Server started");};
