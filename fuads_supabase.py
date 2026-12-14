@@ -444,9 +444,15 @@ class AddressPublisher(threading.Thread):
             self.state.update(ok=False, error="No public address yet (tunnel not connected). Will retry.")
             return self.state
         value = (",".join(urls), key)
-        if value == self.last and not force:
+        if str(cfg.get("mode", "primary")) != "primary" and not force:
+            self.state.update(ok=None, error="This is a backup server, so it does not set the website address.")
             return self.state
         try:
+            if value == self.last and not force:
+                # someone (e.g. an old code pasted on the website) may have changed the row since: check it, fix it if so
+                row = _req("GET", "/pc_server_config?id=eq.1&select=url,view_key")
+                if row and (row[0].get("url"), row[0].get("view_key")) == value:
+                    return self.state
             _req("POST", "/pc_server_config?on_conflict=id",
                  {"id": 1, "url": value[0], "view_key": key, "updated_at": datetime.utcnow().isoformat() + "Z", "updated_by": "Fuad's Server (automatic)"},
                  {"Prefer": "resolution=merge-duplicates,return=minimal"})
