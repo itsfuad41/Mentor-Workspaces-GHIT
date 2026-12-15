@@ -434,7 +434,7 @@
           save();
           productionRows = productionRows.filter(r => r.projectName !== name);
           try {
-            localStorage.setItem(productionDraftKey(), JSON.stringify(productionRows));
+            localStorage.setItem(productionDraftKey(), JSON.stringify(productionRows));persistProduction();
           } catch(e) {}
           closeModal();
           loadProjects().then(renderAll);
@@ -659,6 +659,11 @@
     function sortSeriesList(){seriesSortAscending=!seriesSortAscending;const button=document.getElementById("seriesSortDirection");button.textContent=`Series Number (${seriesSortAscending?"A-Z":"Z-A"})`;button.setAttribute("aria-label",`Sort series ${seriesSortAscending?"A to Z":"Z to A"}`);renderSeries(parts());}
     function filterSeriesList(){renderSeries(parts());}
     function clearSeriesFilter(){document.getElementById("seriesFilterInput").value="";renderSeries(parts());}
+    let prodActiveDate="";
+    function prodKey(d){return`${productionDraftKey()}_${d||""}`;}
+    function persistProduction(date){try{const d=date||prodActiveDate||document.getElementById("workDate")?.value;if(d)localStorage.setItem(prodKey(d),JSON.stringify(productionRows));}catch(e){}}
+    function loadProductionSaved(){try{const a=JSON.parse(localStorage.getItem(prodKey(prodActiveDate))||"[]");return Array.isArray(a)?a:[];}catch(e){return[];}}
+    function syncProductionDate(){const d=document.getElementById("workDate")?.value||"";if(d===prodActiveDate)return;if(prodActiveDate&&productionRows.length)persistProduction(prodActiveDate);prodActiveDate=d;productionRows=[];productionProjectKey="";}
     function productionDraftKey(){return`MW_PRODUCTION_SUMMARY_${norm(currentUser?.username||currentUser?.full_name||"user")}`;}
     function previousIsoDate(value){const[year,month,day]=value.split("-").map(Number),date=new Date(year,month-1,day-1);return`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;}
     async function prepareProductionReportDate(){
@@ -690,10 +695,11 @@
     }
 
     renderProduction=function(reset=false){
+      syncProductionDate();
       const names=Object.keys(projects),key=names.join("\u001f");
       if(reset||productionProjectKey!==key){
         let saved=[];
-        try{saved=JSON.parse(localStorage.getItem(productionDraftKey())||"[]");}catch{}
+        saved=loadProductionSaved();
         const prior=new Map(saved.map(row=>[row.projectName,row]));
         productionRows=names.map(name=>prior.get(name)||{
           projectName:name,
@@ -703,14 +709,15 @@
           comment:document.getElementById("workComment").value,
           ontestManual:false
         });
+        const customs=[...saved,...productionRows].filter(r=>r&&r.custom&&!names.includes(r.projectName)),seenC=new Set();customs.forEach(r=>{if(!seenC.has(r.projectName)){seenC.add(r.projectName);productionRows.push(r);}});
         productionProjectKey=key;
       }
       productionRows=productionRows.map(row=>{
         const manual=reset?false:Boolean(row.ontestManual);
         return{
           ...row,
-          ontestManual:manual,
-          ontestCount:manual?row.ontestCount:doneEntryCount(row.projectName)
+          ontestManual:row.custom?true:manual,
+          ontestCount:(manual||row.custom)?row.ontestCount:doneEntryCount(row.projectName)
         };
       });
       const mentor=currentUser?.full_name||currentUser?.username||"",table=document.querySelector("#productionView table");
@@ -720,22 +727,22 @@
         copyHeader.innerHTML='<button type="button" class="blue" onclick="copySelectedProductionRows()">Copy</button>';
         table.tHead.rows[0].append(copyHeader);
       }
-      document.getElementById("productionBody").innerHTML=productionRows.map((row,index)=>`<tr><td>${esc(mentor)}</td><td><select aria-label="Project for row ${index+1}" onchange="updateProductionRow(${index},'projectName',this.value)">${names.map(name=>`<option value="${esc(name)}" ${name===row.projectName?"selected":""}>${esc(name)}</option>`).join("")}${!names.includes(row.projectName)&&row.projectName?`<option selected value="${esc(row.projectName)}">${esc(row.projectName)}</option>`:""}</select></td><td><input type="date" value="${esc(row.workDate)}" onchange="updateProductionRow(${index},'workDate',this.value)"></td><td><input type="number" min="0" value="${+row.productionCount||0}" onchange="updateProductionRow(${index},'productionCount',this.value)"></td><td><input type="number" min="0" value="${+row.ontestCount||0}" onchange="updateProductionRow(${index},'ontestCount',this.value)"></td><td><input value="${esc(row.comment)}" onchange="updateProductionRow(${index},'comment',this.value)"></td><td><input type="checkbox" class="production-row-check" aria-label="Select production row ${index+1}" onchange="syncProductionSelection()"></td></tr>`).join("")||'<tr><td colspan="7">Upload a project Excel file to start a production summary.</td></tr>';
+      document.getElementById("productionBody").innerHTML=productionRows.map((row,index)=>`<tr><td>${esc(mentor)}</td><td>${row.custom?`<input type="text" aria-label="Custom project name for row ${index+1}" value="${esc(row.projectName)}" onchange="updateProductionRow(${index},'projectName',this.value)">`:`<select aria-label="Project for row ${index+1}" onchange="updateProductionRow(${index},'projectName',this.value)">${names.map(name=>`<option value="${esc(name)}" ${name===row.projectName?"selected":""}>${esc(name)}</option>`).join("")}${!names.includes(row.projectName)&&row.projectName?`<option selected value="${esc(row.projectName)}">${esc(row.projectName)}</option>`:""}</select>`}</td><td><input type="date" value="${esc(row.workDate)}" onchange="updateProductionRow(${index},'workDate',this.value)"></td><td><input type="number" min="0" value="${+row.productionCount||0}" onchange="updateProductionRow(${index},'productionCount',this.value)"></td><td><input type="number" min="0" value="${+row.ontestCount||0}" onchange="updateProductionRow(${index},'ontestCount',this.value)"></td><td><input value="${esc(row.comment)}" onchange="updateProductionRow(${index},'comment',this.value)"></td><td><input type="checkbox" class="production-row-check" aria-label="Select production row ${index+1}" onchange="syncProductionSelection()"></td></tr>`).join("")||'<tr><td colspan="7">Upload a project Excel file to start a production summary.</td></tr>';
       syncProductionSelection();
       updateProductionTotal();
     };
 
-    function updateProductionRow(index,key,value){const row=productionRows[index];if(!row)return;row[key]=key==="productionCount"||key==="ontestCount"?Math.max(0,+value||0):value;if(key==="ontestCount")row.ontestManual=true;if(key==="projectName"){row.ontestCount=doneEntryCount(value);row.ontestManual=false;}updateProductionTotal();}
+    function updateProductionRow(index,key,value){const row=productionRows[index];if(!row)return;row[key]=key==="productionCount"||key==="ontestCount"?Math.max(0,+value||0):value;if(key==="ontestCount")row.ontestManual=true;persistProduction();if(key==="projectName"&&!row.custom){row.ontestCount=doneEntryCount(value);row.ontestManual=false;}updateProductionTotal();}
     function updateProductionTotal(){const total=productionRows.reduce((sum,row)=>sum+(+row.ontestCount||0),0);document.getElementById("productionTotal").textContent=`Total Ontest Data Count (All Projects): ${total}`;}
-    function applyProductionDefaults(){const date=document.getElementById("workDate").value,comment=document.getElementById("workComment").value;productionRows.forEach(row=>{row.workDate=date;row.comment=comment;});renderProduction();}
-    function addProductionRow(){const projectName=project()||Object.keys(projects)[0]||"";productionRows.push({projectName,workDate:document.getElementById("workDate").value,productionCount:0,ontestCount:projectName?doneEntryCount(projectName):0,comment:document.getElementById("workComment").value,ontestManual:false});renderProduction();}
+    function applyProductionDefaults(){const date=document.getElementById("workDate").value,comment=document.getElementById("workComment").value;productionRows.forEach(row=>{row.workDate=date;row.comment=comment;});persistProduction();renderProduction();}
+    function addProductionRow(){openModal("Add Production Row",`<label for="newProdName">Project name (type any name, or pick one)</label><input id="newProdName" list="newProdNames" placeholder="Custom project name" autocomplete="off" required><datalist id="newProdNames">${Object.keys(projects).map(n=>`<option value="${esc(n)}">`).join("")}</datalist>`,()=>{const name=(document.getElementById("newProdName").value||"").trim();if(!name){alert("Type a project name.");return false;}const known=Object.prototype.hasOwnProperty.call(projects,name);productionRows.push({projectName:name,workDate:document.getElementById("workDate").value,productionCount:0,ontestCount:known?doneEntryCount(name):0,comment:document.getElementById("workComment").value,ontestManual:!known,custom:!known});closeModal();persistProduction();renderProduction();});setTimeout(()=>document.getElementById("newProdName")?.focus(),50);}
     function syncProductionSelection(){}
     function productionRowToLine(row){return[currentUser?.full_name||currentUser?.username||"",row.projectName,row.workDate,+row.productionCount||0,+row.ontestCount||0,row.comment||""].map(value=>String(value).replace(/[\t\r\n]+/g," ")).join("\t");}
     async function copyTextToClipboard(text){try{await navigator.clipboard.writeText(text);return true;}catch{const field=document.createElement("textarea");field.value=text;field.style.position="fixed";field.style.left="-10000px";document.body.appendChild(field);field.select();const copied=document.execCommand("copy");field.remove();return copied;}}
     function flashButtonLabel(button,label,revertTo,delay=1500){if(!button)return;button.textContent=label;setTimeout(()=>{if(button.isConnected)button.textContent=revertTo;},delay);}
     async function copySelectedProductionRows(){const indexes=[...document.querySelectorAll("#productionBody .production-row-check:checked")].map(box=>[...document.querySelectorAll("#productionBody .production-row-check")].indexOf(box));if(!indexes.length)return showStatusPopup("No Rows Selected","Select at least one production row to copy.");const lines=indexes.map(index=>productionRowToLine(productionRows[index])),copied=await copyTextToClipboard(lines.join("\n"));if(!copied)return showStatusPopup("Copy Unavailable","Clipboard access is unavailable in this browser.");flashButtonLabel(document.querySelector('#productionView thead [data-copy-column] button'),`Copied ${lines.length}`,"Copy",1200);}
 
-    function saveProductionSummary(){localStorage.setItem(productionDraftKey(),JSON.stringify(productionRows));alert("Production summary saved on this device.");}
+    function saveProductionSummary(){persistProduction();alert("Production summary saved on this device.");}
     function viewSavedSummary(){showTab("summary",document.querySelector(".tab-btn[onclick*=\"showTab('summary'\"]"));showSummaryView("historyView");}
     
     function resetMyDailyProduction(){
@@ -761,7 +768,7 @@
           }
           productionRows = [];
           productionProjectKey = "";
-          try { localStorage.removeItem(productionDraftKey()); } catch(e){}
+          try { localStorage.removeItem(productionDraftKey()); localStorage.removeItem(prodKey(prodActiveDate||document.getElementById("workDate").value)); } catch(e){}
           closeModal();
           renderProduction(true);
           renderAll();
@@ -2379,6 +2386,62 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape")closeSystemMenu();})
   function init(){document.querySelectorAll(".subtabs").forEach(bar=>{const bs=[...bar.querySelectorAll(":scope > button")];if(!bs.length||bs.some(b=>b.classList.contains("active")))return;let pick=null;bs.forEach(b=>{const m=/\(\s*['"](\w+)['"]/.exec(b.getAttribute("onclick")||""),el=m&&document.getElementById(m[1]);if(!pick&&el&&!el.classList.contains("hidden"))pick=b;});act(pick||bs.find(b=>!b.classList.contains("hidden"))||bs[0]);});}
   document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest(".subtabs > button");if(b)act(b);},true);
   init();document.addEventListener("click",e=>{if(e.target.closest&&e.target.closest(".tab-btn"))setTimeout(init,0);});
+})();
+</script>
+
+<script>
+/* ===== Production counts: remember per date, survive reload ===== */
+(function(){
+  const wd=document.getElementById("workDate");
+  if(wd)wd.addEventListener("change",()=>{try{renderProduction();}catch(e){console.error(e);}});
+  const body=document.getElementById("productionBody");
+  if(body)body.addEventListener("input",e=>{
+    const el=e.target,tr=el.closest&&el.closest("tr");if(!tr||el.type==="checkbox"||el.tagName==="SELECT")return;
+    const idx=[...body.rows].indexOf(tr),col=el.closest("td").cellIndex,key={1:"projectName",2:"workDate",3:"productionCount",4:"ontestCount",5:"comment"}[col];
+    const row=productionRows[idx];if(!row||!key||(key==="projectName"&&!row.custom))return;
+    if(key==="projectName"||key==="workDate"){row[key]=el.value;}
+    else if(key==="comment"){row.comment=el.value;}
+    else{row[key]=Math.max(0,+el.value||0);if(key==="ontestCount")row.ontestManual=true;}
+    persistProduction();updateProductionTotal();
+  });
+  const _sp=submitProduction;
+  submitProduction=async function(){
+    const dates=new Set([prodActiveDate,document.getElementById("workDate").value,...productionRows.map(r=>r.workDate)].filter(Boolean)),mark=productionDraftKey();
+    try{localStorage.setItem(mark,"__pending__");}catch{}
+    const r=await _sp.apply(this,arguments);
+    let ok=false;try{ok=localStorage.getItem(mark)!=="__pending__";localStorage.removeItem(mark);}catch{}
+    if(ok)dates.forEach(d=>{try{localStorage.removeItem(prodKey(d));}catch{}});
+    return r;
+  };
+})();
+
+/* ===== Popups: Enter = confirm, Esc = close, Tab stays inside, focus restored ===== */
+(function(){
+  const ov=()=>document.getElementById("modalOverlay"),isOpen=()=>ov()&&!ov().classList.contains("hidden");
+  let openedAt=0,prevFocus=null;
+  const _open=openModal;
+  openModal=function(){prevFocus=document.activeElement;_open.apply(this,arguments);openedAt=Date.now();
+    setTimeout(()=>{if(!isOpen())return;const f=document.querySelector("#modalBody input:not([type=hidden]):not([disabled]),#modalBody select:not([disabled]),#modalBody textarea:not([disabled])");(f||document.getElementById("modalSaveBtn")).focus();if(f&&f.select&&/^(text|number|search|)$/.test(f.type||""))try{f.select();}catch{}},30);};
+  const _close=closeModal;
+  closeModal=function(){const was=isOpen();_close.apply(this,arguments);if(was&&prevFocus&&prevFocus.isConnected&&prevFocus!==document.body)try{prevFocus.focus();}catch{}prevFocus=null;};
+  document.addEventListener("keydown",e=>{
+    if(!isOpen()||e.defaultPrevented||e.isComposing)return;
+    if(e.key==="Escape"){e.preventDefault();e.stopPropagation();closeModal();return;}
+    if(e.key==="Enter"){
+      if(e.repeat||Date.now()-openedAt<350)return;
+      const t=e.target,tag=t.tagName;
+      if(tag==="TEXTAREA"&&!(e.ctrlKey||e.metaKey))return;
+      if(tag==="BUTTON"||tag==="A"||tag==="SELECT")return;
+      e.preventDefault();const b=document.getElementById("modalSaveBtn");if(b&&!b.disabled)b.click();return;
+    }
+    if(e.key==="Tab"){
+      const box=ov().querySelector(".modal-box"),f=[...box.querySelectorAll("button,input,select,textarea,a[href],[tabindex]")].filter(x=>!x.disabled&&x.tabIndex>=0&&x.offsetParent!==null);
+      if(!f.length)return;const first=f[0],last=f[f.length-1];
+      if(!box.contains(document.activeElement)){e.preventDefault();first.focus();}
+      else if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+      else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+    }
+  },true);
 })();
 </script>
 </body>
